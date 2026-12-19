@@ -9,5 +9,7 @@ module.exports = {
 
     ...require('./rateLimit'),
 
-    ...require('./upload')
+    ...require('./upload'),
+    
+    ...require('./shipper'),
 };

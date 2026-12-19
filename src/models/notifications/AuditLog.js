@@ -1,10 +1,20 @@
+
+'use strict';
+
 const mongoose = require('mongoose');
 
-const auditLogSchema = new mongoose.Schema(
+const { Schema } = mongoose;
+
+const auditLogSchema = new Schema(
     {
         userId: {
-            type: mongoose.Schema.Types.ObjectId,
+            type: Schema.Types.ObjectId,
             ref: 'User',
+
+            required: function () {
+                return this.role !== 'SYSTEM';
+            },
+
             default: null
         },
 
@@ -14,6 +24,7 @@ const auditLogSchema = new mongoose.Schema(
                 'CUSTOMER',
                 'SUPPORT',
                 'MANAGER',
+                'SHIPPER',
                 'SYSTEM'
             ],
             required: true
@@ -21,54 +32,87 @@ const auditLogSchema = new mongoose.Schema(
 
         action: {
             type: String,
-            required: true
+            required: true,
+            trim: true,
+            maxlength: 100
         },
 
         resource: {
             type: String,
-            required: true
+            required: true,
+            trim: true,
+            maxlength: 100
         },
 
         resourceId: {
-            type: mongoose.Schema.Types.ObjectId,
+            type: Schema.Types.ObjectId,
             default: null
         },
 
         oldData: {
-            type: mongoose.Schema.Types.Mixed,
-            default: null,
-            select: false
+            type: Schema.Types.Mixed,
+            select: false,
+            default: null
         },
 
         newData: {
-            type: mongoose.Schema.Types.Mixed,
-            default: null,
-            select: false
+            type: Schema.Types.Mixed,
+            select: false,
+            default: null
         },
 
-        ipAddress: String,
+        ipAddress: {
+            type: String,
+            trim: true,
+            maxlength: 100,
+            default: null
+        },
 
-        userAgent: String,
+        userAgent: {
+            type: String,
+            trim: true,
+            maxlength: 1000,
+            default: null
+        },
 
-        requestId: String,
+        requestId: {
+            type: String,
+            trim: true,
+            maxlength: 255,
+            default: null
+        },
 
-        description: String,
+        description: {
+            type: String,
+            trim: true,
+            maxlength: 2000,
+            default: null
+        },
 
         status: {
             type: String,
-            enum: ['SUCCESS', 'FAILED'],
+            enum: [
+                'SUCCESS',
+                'FAILED'
+            ],
             default: 'SUCCESS'
         }
     },
     {
+        collection: 'audit_logs',
+
         timestamps: {
             createdAt: true,
             updatedAt: false
         },
-        collection: 'audit_logs',
+
         versionKey: false
     }
 );
+
+// ==========================================
+// INDEXES
+// ==========================================
 
 auditLogSchema.index({
     userId: 1,
@@ -82,10 +126,26 @@ auditLogSchema.index({
 });
 
 auditLogSchema.index({
+    action: 1,
     createdAt: -1
 });
 
-module.exports = mongoose.model(
-    'AuditLog',
-    auditLogSchema
-);
+auditLogSchema.index({
+    role: 1,
+    createdAt: -1
+});
+
+auditLogSchema.index({
+    createdAt: -1
+});
+
+auditLogSchema.index({
+    requestId: 1
+});
+
+module.exports =
+    mongoose.models.AuditLog ||
+    mongoose.model(
+        'AuditLog',
+        auditLogSchema
+    );

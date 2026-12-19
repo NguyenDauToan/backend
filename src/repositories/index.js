@@ -1,3 +1,4 @@
+
 'use strict';
 
 module.exports = {
@@ -18,7 +19,7 @@ module.exports = {
     order: require('./order'),
 
     payment: require('./payment'),
-    
+
     address: require('./address'),
 
     store: require('./store'),
@@ -29,5 +30,13 @@ module.exports = {
 
     chat: require('./chat'),
 
-    notification: require('./notification')
+    notification: require('./notification'),
+
+    // ==========================================
+    // SHIPPER & DELIVERY
+    // ==========================================
+
+    shipper: require('./shipper'),
+
+    delivery: require('./delivery')
 };

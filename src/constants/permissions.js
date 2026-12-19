@@ -14,6 +14,79 @@ const PERMISSIONS = Object.freeze({
     USER_BLOCK: 'user:block',
     USER_DELETE: 'user:delete',
 
+    // ==========================================
+    // SHIPPER MANAGEMENT
+    // ==========================================
+
+    SHIPPER_READ: 'shipper:read',
+
+    SHIPPER_CREATE: 'shipper:create',
+
+    SHIPPER_UPDATE: 'shipper:update',
+
+    SHIPPER_BLOCK: 'shipper:block',
+
+    SHIPPER_STATISTICS_READ: 'shipper:statistics:read',
+
+    SHIPPER_REVOKE_DELIVERY: 'shipper:delivery:revoke',
+
+    // ==========================================
+    // SHIPPER SELF SERVICE
+    // ==========================================
+
+    SHIPPER_PROFILE_READ: 'shipper:profile:read',
+
+    SHIPPER_AVAILABILITY_UPDATE:
+        'shipper:availability:update',
+
+    SHIPPER_DELIVERY_AVAILABLE:
+        'shipper:delivery:available',
+
+    SHIPPER_DELIVERY_READ_OWN:
+        'shipper:delivery:read:own',
+
+    SHIPPER_DELIVERY_ACCEPT:
+        'shipper:delivery:accept',
+
+    SHIPPER_DELIVERY_RELEASE:
+        'shipper:delivery:release',
+
+    SHIPPER_DELIVERY_PICKUP:
+        'shipper:delivery:pickup',
+
+    SHIPPER_DELIVERY_START:
+        'shipper:delivery:start',
+
+    SHIPPER_DELIVERY_LOCATION:
+        'shipper:delivery:location',
+
+    SHIPPER_DELIVERY_COMPLETE:
+        'shipper:delivery:complete',
+
+    SHIPPER_DELIVERY_FAIL:
+        'shipper:delivery:fail',
+
+    SHIPPER_HISTORY_READ:
+        'shipper:history:read',
+
+    SHIPPER_STATISTICS_READ_OWN:
+        'shipper:statistics:read:own',
+
+    SHIPPER_PROOF_UPLOAD:
+        'shipper:proof:upload',
+
+    // ==========================================
+    // COD MANAGEMENT
+    // ==========================================
+
+    SHIPPER_COD_REPORT: 'shipper:cod:report',
+
+    SHIPPER_COD_READ_OWN: 'shipper:cod:read:own',
+
+    DELIVERY_COD_READ: 'delivery:cod:read',
+
+    DELIVERY_COD_RECONCILE: 'delivery:cod:reconcile',
+
     // Products
     PRODUCT_READ: 'product:read',
     PRODUCT_CREATE: 'product:create',
@@ -43,6 +116,7 @@ const PERMISSIONS = Object.freeze({
     PAYMENT_READ_OWN: 'payment:read-own',
     PAYMENT_READ_ALL: 'payment:read-all',
     PAYMENT_REFUND: 'payment:refund',
+    PAYMENT_CONFIRM: 'payment:confirm',
 
     // Inventory
     INVENTORY_READ: 'inventory:read',
@@ -131,6 +205,70 @@ const COMMON_PERMISSIONS = Object.freeze([
     P.FILE_UPLOAD
 ]);
 
+const SHIPPER_PERMISSIONS = Object.freeze([
+
+    // Profile
+
+    PERMISSIONS.PROFILE_READ,
+    PERMISSIONS.PROFILE_UPDATE,
+    PERMISSIONS.SHIPPER_PROFILE_READ,
+
+    // Availability
+
+    PERMISSIONS.SHIPPER_AVAILABILITY_UPDATE,
+
+    // Delivery
+
+    PERMISSIONS.SHIPPER_DELIVERY_AVAILABLE,
+    PERMISSIONS.SHIPPER_DELIVERY_READ_OWN,
+    PERMISSIONS.SHIPPER_DELIVERY_ACCEPT,
+    PERMISSIONS.SHIPPER_DELIVERY_RELEASE,
+    PERMISSIONS.SHIPPER_DELIVERY_PICKUP,
+    PERMISSIONS.SHIPPER_DELIVERY_START,
+    PERMISSIONS.SHIPPER_DELIVERY_LOCATION,
+    PERMISSIONS.SHIPPER_DELIVERY_COMPLETE,
+    PERMISSIONS.SHIPPER_DELIVERY_FAIL,
+
+    // History and statistics
+
+    PERMISSIONS.SHIPPER_HISTORY_READ,
+    PERMISSIONS.SHIPPER_STATISTICS_READ_OWN,
+
+    // COD
+
+    PERMISSIONS.SHIPPER_COD_REPORT,
+    PERMISSIONS.SHIPPER_COD_READ_OWN,
+
+    // Notification
+
+    PERMISSIONS.NOTIFICATION_READ,
+    PERMISSIONS.NOTIFICATION_UPDATE,
+
+    // Delivery proof
+
+    PERMISSIONS.SHIPPER_PROOF_UPLOAD
+]);
+
+const SHIPPER_MANAGEMENT_PERMISSIONS =
+    Object.freeze([
+
+        PERMISSIONS.SHIPPER_READ,
+
+        PERMISSIONS.SHIPPER_CREATE,
+
+        PERMISSIONS.SHIPPER_UPDATE,
+
+        PERMISSIONS.SHIPPER_BLOCK,
+
+        PERMISSIONS.SHIPPER_STATISTICS_READ,
+
+        PERMISSIONS.SHIPPER_REVOKE_DELIVERY,
+
+        PERMISSIONS.DELIVERY_COD_READ,
+
+        PERMISSIONS.DELIVERY_COD_RECONCILE
+    ]);
+
 const ROLE_PERMISSIONS = Object.freeze({
     [ROLES.CUSTOMER]: Object.freeze([
         ...COMMON_PERMISSIONS,
@@ -164,7 +302,7 @@ const ROLE_PERMISSIONS = Object.freeze({
         P.TICKET_CREATE,
         P.TICKET_READ_OWN
     ]),
-
+    [ROLES.SHIPPER]: SHIPPER_PERMISSIONS,
     [ROLES.SUPPORT]: Object.freeze([
         ...COMMON_PERMISSIONS,
 
@@ -212,6 +350,7 @@ const ROLE_PERMISSIONS = Object.freeze({
 
         P.PAYMENT_READ_ALL,
         P.PAYMENT_REFUND,
+        P.PAYMENT_CONFIRM,
 
         P.INVENTORY_READ,
         P.INVENTORY_IMPORT,
@@ -251,9 +390,43 @@ const ROLE_PERMISSIONS = Object.freeze({
 
         P.SETTING_READ,
         P.SETTING_UPDATE,
-        P.AUDIT_LOG_READ
+        P.AUDIT_LOG_READ,
+        ...SHIPPER_MANAGEMENT_PERMISSIONS
     ])
 });
+
+// ==========================================
+// VALIDATE ROLE PERMISSIONS
+// ==========================================
+
+const validPermissions = new Set(
+    Object.values(PERMISSIONS)
+);
+
+for (const role of Object.values(ROLES)) {
+
+    const permissions = ROLE_PERMISSIONS[role];
+
+    if (!Array.isArray(permissions)) {
+
+        throw new Error(
+            `[RBAC] Missing permissions for role: ${role}`
+        );
+    }
+
+    for (const permission of permissions) {
+
+        if (
+            typeof permission !== 'string' ||
+            !validPermissions.has(permission)
+        ) {
+
+            throw new Error(
+                `[RBAC] Invalid permission for role ${role}: ${String(permission)}`
+            );
+        }
+    }
+}
 
 const permissionSets = new Map(
     Object.entries(ROLE_PERMISSIONS).map(
@@ -265,7 +438,18 @@ const permissionSets = new Map(
 );
 
 function hasPermission(role, permission) {
-    return permissionSets.get(role)?.has(permission) ?? false;
+
+    if (
+        typeof role !== 'string' ||
+        typeof permission !== 'string' ||
+        permission.trim().length === 0
+    ) {
+        return false;
+    }
+
+    return permissionSets
+        .get(role)
+        ?.has(permission) ?? false;
 }
 
 function hasAnyPermission(role, permissions = []) {
@@ -293,5 +477,7 @@ module.exports = {
     hasPermission,
     hasAnyPermission,
     hasAllPermissions,
-    getRolePermissions
+    getRolePermissions,
+    SHIPPER_PERMISSIONS,
+    SHIPPER_MANAGEMENT_PERMISSIONS
 };

@@ -11,16 +11,21 @@ const {
 
 class AuthController {
 
-    // ==========================
+    // ==========================================
     // REQUEST CONTEXT
-    // ==========================
+    // ==========================================
 
     getContext(request) {
+
         return {
+
             ipAddress: request.ip,
 
             userAgent:
                 request.headers['user-agent'] || null,
+
+            clientType:
+                request.body?.clientType || null,
 
             deviceId:
                 request.body?.device?.deviceId ||
@@ -33,17 +38,24 @@ class AuthController {
         };
     }
 
+    // ==========================================
+    // ACCESS TOKEN SIGNER
+    // ==========================================
+
     getTokenSigner(request) {
+
         return payload =>
             request.server.jwt.sign(payload);
     }
 
-    // ==========================
-    // REGISTER
-    // ==========================
+    // ==========================================
+    // REGISTER CUSTOMER
+    // ==========================================
 
     async register(request, reply) {
+
         const result = await authService.register(
+
             request.body,
 
             this.getContext(request),
@@ -52,6 +64,7 @@ class AuthController {
         );
 
         return response.created(
+
             reply,
 
             result,
@@ -60,12 +73,14 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // LOGIN
-    // ==========================
+    // ==========================================
 
     async login(request, reply) {
+
         const result = await authService.login(
+
             request.body,
 
             this.getContext(request),
@@ -74,6 +89,7 @@ class AuthController {
         );
 
         return response.success(
+
             reply,
 
             result,
@@ -82,13 +98,15 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // GOOGLE LOGIN
-    // ==========================
+    // ==========================================
 
     async loginWithGoogle(request, reply) {
+
         const result =
             await authService.loginWithGoogle(
+
                 request.body,
 
                 this.getContext(request),
@@ -97,6 +115,7 @@ class AuthController {
             );
 
         return response.success(
+
             reply,
 
             result,
@@ -105,12 +124,14 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // REFRESH TOKEN
-    // ==========================
+    // ==========================================
 
     async refresh(request, reply) {
+
         const result = await authService.refresh(
+
             request.body.refreshToken,
 
             this.getContext(request),
@@ -119,6 +140,7 @@ class AuthController {
         );
 
         return response.success(
+
             reply,
 
             result,
@@ -127,18 +149,21 @@ class AuthController {
         );
     }
 
-    // ==========================
-    // LOGOUT
-    // ==========================
+    // ==========================================
+    // LOGOUT CURRENT DEVICE
+    // ==========================================
 
     async logout(request, reply) {
+
         await authService.logout(
+
             request.user.id,
 
             request.user.sessionId
         );
 
         return response.success(
+
             reply,
 
             null,
@@ -147,16 +172,19 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // LOGOUT ALL DEVICES
-    // ==========================
+    // ==========================================
 
     async logoutAll(request, reply) {
+
         await authService.logoutAll(
+
             request.user.id
         );
 
         return response.success(
+
             reply,
 
             null,
@@ -165,18 +193,21 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // CHANGE PASSWORD
-    // ==========================
+    // ==========================================
 
     async changePassword(request, reply) {
+
         await authService.changePassword(
+
             request.user.id,
 
             request.body
         );
 
         return response.success(
+
             reply,
 
             null,
@@ -185,16 +216,19 @@ class AuthController {
         );
     }
 
-    // ==========================
+    // ==========================================
     // GET CURRENT USER
-    // ==========================
+    // ==========================================
 
     async getMe(request, reply) {
+
         const user = await authService.getProfile(
+
             request.user.id
         );
 
         return response.success(
+
             reply,
 
             user
@@ -202,24 +236,39 @@ class AuthController {
     }
 }
 
+// ==========================================
+// CONTROLLER INSTANCE
+// ==========================================
+
 const controller = new AuthController();
 
-module.exports = {
-    register: controller.register.bind(controller),
+// ==========================================
+// EXPORTS
+// ==========================================
 
-    login: controller.login.bind(controller),
+module.exports = {
+
+    register:
+        controller.register.bind(controller),
+
+    login:
+        controller.login.bind(controller),
 
     loginWithGoogle:
         controller.loginWithGoogle.bind(controller),
 
-    refresh: controller.refresh.bind(controller),
+    refresh:
+        controller.refresh.bind(controller),
 
-    logout: controller.logout.bind(controller),
+    logout:
+        controller.logout.bind(controller),
 
-    logoutAll: controller.logoutAll.bind(controller),
+    logoutAll:
+        controller.logoutAll.bind(controller),
 
     changePassword:
         controller.changePassword.bind(controller),
 
-    getMe: controller.getMe.bind(controller)
+    getMe:
+        controller.getMe.bind(controller)
 };

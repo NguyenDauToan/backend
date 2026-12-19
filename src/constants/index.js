@@ -14,5 +14,6 @@ module.exports = {
     ...require('./paymentMethods'),
     ...require('./notificationTypes'),
     ...require('./inventoryTypes'),
-    ...require('./pagination')
+    ...require('./pagination'),
+    ...require('./shipper'),
 };

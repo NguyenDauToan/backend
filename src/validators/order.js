@@ -99,11 +99,26 @@ const idempotencyKeySchema = z.string()
     .max(128)
     .regex(/^[a-zA-Z0-9_-]+$/);
 
+
+const confirmReturnedGoodsSchema = z.object({
+
+    goodsReceived: z.literal(true),
+
+    reason: z.string()
+        .trim()
+        .min(1)
+        .max(500)
+        .optional()
+
+}).strict();
+
+
 module.exports = {
     createOrderSchema,
     checkoutPreviewSchema,
     cancelOrderSchema,
     updateOrderStatusSchema,
     orderListQuerySchema,
-    idempotencyKeySchema
+    idempotencyKeySchema,
+    confirmReturnedGoodsSchema
 };

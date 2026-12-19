@@ -1,37 +1,156 @@
+
+'use strict';
+
+// ==========================================
+// USER MODELS
+// ==========================================
+
+const User = require('./user/User');
+
+const RefreshToken = require(
+    './user/RefreshToken'
+);
+
+const ShipperProfile = require(
+    './user/ShipperProfile'
+);
+
+// ==========================================
+// PRODUCT MODELS
+// ==========================================
+
+const Category = require(
+    './product/Category'
+);
+
+const Product = require(
+    './product/Product'
+);
+
+const ProductVariant = require(
+    './product/ProductVariant'
+);
+
+const Inventory = require(
+    './product/Inventory'
+);
+
+const InventoryTransaction = require(
+    './product/InventoryTransaction'
+);
+
+// ==========================================
+// CART & ORDER MODELS
+// ==========================================
+
+const Cart = require('./cart/Cart');
+
+const Order = require('./cart/Order');
+
+const Payment = require('./cart/Payment');
+
+// ==========================================
+// MAPS & DELIVERY MODELS
+// ==========================================
+
+const Address = require('./maps/Address');
+
+const Store = require('./maps/Store');
+
+const Delivery = require('./maps/Delivery');
+
+// ==========================================
+// VOUCHER & CUSTOMER MODELS
+// ==========================================
+
+const Voucher = require(
+    './voucher/Voucher'
+);
+
+const VoucherUsage = require(
+    './voucher/VoucherUsage'
+);
+
+const Review = require(
+    './voucher/Review'
+);
+
+const Favorite = require(
+    './voucher/Favorite'
+);
+
+// ==========================================
+// NOTIFICATION & SUPPORT MODELS
+// ==========================================
+
+const Notification = require(
+    './notifications/Notification'
+);
+
+const DeviceToken = require(
+    './notifications/DeviceToken'
+);
+
+const Conversation = require(
+    './notifications/Conversation'
+);
+
+const Message = require(
+    './notifications/Message'
+);
+
+const SupportTicket = require(
+    './notifications/SupportTicket'
+);
+
+const AuditLog = require(
+    './notifications/AuditLog'
+);
+
+const Setting = require(
+    './notifications/Setting'
+);
+
+// ==========================================
+// EXPORT MODELS
+// ==========================================
+
 module.exports = {
+
     // User
-    User: require('./user/User'),
-    RefreshToken: require('./user/RefreshToken'),
+    User,
+    RefreshToken,
+    ShipperProfile,
 
     // Product
-    Category: require('./product/Category'),
-    Product: require('./product/Product'),
-    ProductVariant: require('./product/ProductVariant'),
-    Inventory: require('./product/Inventory'),
-    InventoryTransaction: require('./product/InventoryTransaction'),
+    Category,
+    Product,
+    ProductVariant,
+    Inventory,
+    InventoryTransaction,
 
     // Cart & Order
-    Cart: require('./cart/Cart'),
-    Order: require('./cart/Order'),
-    Payment: require('./cart/Payment'),
+    Cart,
+    Order,
+    Payment,
 
-    // Google Maps & Delivery
-    Address: require('./maps/Address'),
-    Delivery: require('./maps/Delivery'),
-    Store: require('./maps/Store'),
+    // Maps & Delivery
+    Address,
+    Store,
+    Delivery,
 
-    // Voucher & Customer Engagement
-    Favorite: require('./voucher/Favorite'),
-    Review: require('./voucher/Review'),
-    Voucher: require('./voucher/Voucher'),
-    VoucherUsage: require('./voucher/VoucherUsage'),
+    // Voucher & Customer
+    Voucher,
+    VoucherUsage,
+    Review,
+    Favorite,
 
-    // Notifications & Support & System
-    AuditLog: require('./notifications/AuditLog'),
-    Conversation: require('./notifications/Conversation'),
-    DeviceToken: require('./notifications/DeviceToken'),
-    Message: require('./notifications/Message'),
-    Notification: require('./notifications/Notification'),
-    Setting: require('./notifications/Setting'),
-    SupportTicket: require('./notifications/SupportTicket')
+    // Notification & Support
+    Notification,
+    DeviceToken,
+    Conversation,
+    Message,
+    SupportTicket,
+    AuditLog,
+    Setting
 };

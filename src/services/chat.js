@@ -12,6 +12,11 @@ const {
 } = require('../models');
 
 const {
+    publishChatMessage,
+    safePublish
+} = require('../sockets/publisher');
+
+const {
     ROLES,
     ERROR_CODES
 } = require('../constants');
@@ -411,8 +416,10 @@ class ChatService {
         }
 
         try {
-            return await mongoose.connection.transaction(
+
+            const result = await mongoose.connection.transaction(
                 async session => {
+
                     const conversation =
                         await this.getConversationDocument(
                             conversationId,
@@ -432,8 +439,12 @@ class ChatService {
                         .lean()
                         .exec();
 
+                    // Tin nhắn đã tồn tại, không tạo lại.
                     if (existing) {
-                        return existing;
+                        return {
+                            message: existing,
+                            isNew: false
+                        };
                     }
 
                     if (![
@@ -447,6 +458,7 @@ class ChatService {
                     }
 
                     if (data.replyTo) {
+
                         const original =
                             await Message.exists({
                                 _id: data.replyTo,
@@ -516,9 +528,31 @@ class ChatService {
                         { session }
                     );
 
-                    return message.toObject();
+                    return {
+                        message: message.toObject(),
+                        isNew: true
+                    };
                 }
             );
+
+            // ==========================================
+            // REALTIME PUBLISHING AFTER TRANSACTION COMMIT
+            // ==========================================
+
+            if (result.isNew) {
+
+                await safePublish(
+                    logger,
+                    () => publishChatMessage(
+                        conversationId,
+                        result.message
+                    )
+                );
+            }
+
+            // Giữ nguyên cấu trúc response của Service.
+            return result.message;
+
 
         } catch (error) {
             if (error.code === 11000) {
@@ -750,7 +784,7 @@ class ChatService {
                 data.orderId &&
                 conversation.orderId &&
                 String(data.orderId) !==
-                    String(conversation.orderId)
+                String(conversation.orderId)
             ) {
                 throw new BadRequestError(
                     'Thông tin đơn hàng không khớp'
@@ -1020,7 +1054,7 @@ class ChatService {
             }
         );
     }
-    
+
 }
 
 module.exports = new ChatService();

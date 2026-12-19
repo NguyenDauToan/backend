@@ -1,8 +1,14 @@
+
 'use strict';
 
 const { createHash } = require('node:crypto');
 
+// ==========================================
+// CACHE NAMESPACES
+// ==========================================
+
 const CACHE_NAMESPACE = Object.freeze({
+
     PRODUCT: 'product',
     PRODUCT_LIST: 'product:list',
     CATEGORY: 'category',
@@ -16,10 +22,29 @@ const CACHE_NAMESPACE = Object.freeze({
     SETTINGS: 'settings',
     INVENTORY: 'inventory',
     SHIPPING: 'shipping',
-    NOTIFICATION: 'notification'
+    NOTIFICATION: 'notification',
+
+    // Shipper & Delivery
+
+    SHIPPER: 'shipper',
+    SHIPPER_PROFILE: 'shipper:profile',
+    SHIPPER_PRESENCE: 'shipper:presence',
+    SHIPPER_STATISTICS: 'shipper:statistics',
+    SHIPPER_ACTIVE_DELIVERY: 'shipper:active-delivery',
+
+    DELIVERY: 'delivery',
+    DELIVERY_LOCATION: 'delivery:location',
+
+    STORE_AVAILABLE_DELIVERIES:
+        'store:available-deliveries'
 });
 
+// ==========================================
+// NORMALIZE CACHE PARAMETERS
+// ==========================================
+
 function normalize(value) {
+
     if (value instanceof Date) {
         return value.toISOString();
     }
@@ -28,7 +53,10 @@ function normalize(value) {
         return value.map(normalize);
     }
 
-    if (value !== null && typeof value === 'object') {
+    if (
+        value !== null &&
+        typeof value === 'object'
+    ) {
         return Object.fromEntries(
             Object.keys(value)
                 .sort()
@@ -43,17 +71,36 @@ function normalize(value) {
     return value;
 }
 
+// ==========================================
+// HASH PARAMETERS
+// ==========================================
+
 function hashParams(params = {}) {
+
     return createHash('sha256')
         .update(JSON.stringify(normalize(params)))
         .digest('hex');
 }
 
+// ==========================================
+// SAFE KEY SEGMENT
+// ==========================================
+
 function segment(value) {
+
     return encodeURIComponent(String(value));
 }
 
+// ==========================================
+// CACHE KEYS
+// ==========================================
+
 const CACHE_KEYS = Object.freeze({
+
+    // ======================================
+    // PRODUCT
+    // ======================================
+
     product: id =>
         `product:${segment(id)}`,
 
@@ -69,6 +116,10 @@ const CACHE_KEYS = Object.freeze({
     featuredProducts: (params = {}) =>
         `product:featured:${hashParams(params)}`,
 
+    // ======================================
+    // CATEGORY
+    // ======================================
+
     category: id =>
         `category:${segment(id)}`,
 
@@ -78,17 +129,33 @@ const CACHE_KEYS = Object.freeze({
     categoryTree: () =>
         'category:tree',
 
+    // ======================================
+    // USER
+    // ======================================
+
     userProfile: userId =>
         `user:profile:${segment(userId)}`,
 
+    // ======================================
+    // CART
+    // ======================================
+
     cart: userId =>
         `cart:${segment(userId)}`,
+
+    // ======================================
+    // ORDER
+    // ======================================
 
     order: (userId, orderId) =>
         `order:${segment(userId)}:${segment(orderId)}`,
 
     orderList: (userId, params = {}) =>
         `order:list:${segment(userId)}:${hashParams(params)}`,
+
+    // ======================================
+    // STORE
+    // ======================================
 
     store: storeId =>
         `store:${segment(storeId)}`,
@@ -99,44 +166,171 @@ const CACHE_KEYS = Object.freeze({
     nearestStores: (params = {}) =>
         `store:nearest:${hashParams(params)}`,
 
+    // ======================================
+    // VOUCHER
+    // ======================================
+
     voucher: code =>
-        `voucher:${segment(String(code).trim().toUpperCase())}`,
+        `voucher:${segment(
+            String(code).trim().toUpperCase()
+        )}`,
+
+    // ======================================
+    // INVENTORY
+    // ======================================
 
     inventory: (storeId, variantId) =>
         `inventory:${segment(storeId)}:${segment(variantId)}`,
 
+    // ======================================
+    // SEARCH
+    // ======================================
+
     search: (params = {}) =>
         `search:${hashParams(params)}`,
+
+    // ======================================
+    // DASHBOARD
+    // ======================================
 
     dashboard: (managerId, params = {}) =>
         `dashboard:${segment(managerId)}:${hashParams(params)}`,
 
+    // ======================================
+    // SHIPPING
+    // ======================================
+
     shippingEstimate: (userId, params = {}) =>
         `shipping:${segment(userId)}:${hashParams(params)}`,
+
+    // ======================================
+    // NOTIFICATION
+    // ======================================
 
     unreadNotifications: userId =>
         `notification:unread:${segment(userId)}`,
 
+    // ======================================
+    // SETTINGS
+    // ======================================
+
     publicSettings: () =>
-        'settings:public'
+        'settings:public',
+
+    // ======================================
+    // SHIPPER
+    // ======================================
+
+    shipperProfile: userId =>
+        `shipper:profile:${segment(userId)}`,
+
+    shipperPresence: userId =>
+        `shipper:presence:${segment(userId)}`,
+
+    shipperActiveDelivery: userId =>
+        `shipper:active-delivery:${segment(userId)}`,
+
+    shipperStatistics: (userId, params = {}) =>
+        `shipper:statistics:${segment(userId)}:${hashParams(params)}`,
+
+    shipperList: (params = {}) =>
+        `shipper:list:${hashParams(params)}`,
+
+    shipperHistory: (userId, params = {}) =>
+        `shipper:history:${segment(userId)}:${hashParams(params)}`,
+
+    // ======================================
+    // DELIVERY
+    // ======================================
+
+    delivery: deliveryId =>
+        `delivery:${segment(deliveryId)}`,
+
+    deliveryLocation: deliveryId =>
+        `delivery:location:${segment(deliveryId)}`,
+
+    deliveryLocationSync: deliveryId =>
+        `delivery:location-sync:${segment(deliveryId)}`,
+
+    deliveryLocationRate: deliveryId =>
+        `delivery:location-rate:${segment(deliveryId)}`,
+
+    // ======================================
+    // AVAILABLE DELIVERIES
+    // ======================================
+
+    storeAvailableDeliveries: (
+        storeId,
+        params = {}
+    ) =>
+        `store:available-deliveries:${segment(storeId)}:${hashParams(params)}`
 });
 
+// ==========================================
+// CACHE PATTERNS
+// ==========================================
+
 const CACHE_PATTERNS = Object.freeze({
+
     PRODUCT_LISTS: 'product:list:*',
+
     FEATURED_PRODUCTS: 'product:featured:*',
+
     CATEGORY_LISTS: 'category:list:*',
+
     STORE_LISTS: 'store:list:*',
+
     NEAREST_STORES: 'store:nearest:*',
+
     SEARCH_RESULTS: 'search:*',
+
     DASHBOARD: 'dashboard:*',
 
     userOrders: userId =>
-        `order:list:${segment(userId)}:*`
+        `order:list:${segment(userId)}:*`,
+
+    // ======================================
+    // SHIPPER PATTERNS
+    // ======================================
+
+    SHIPPER_LISTS: 'shipper:list:*',
+
+    SHIPPER_PROFILES: 'shipper:profile:*',
+
+    SHIPPER_STATISTICS: 'shipper:statistics:*',
+
+    SHIPPER_HISTORIES: 'shipper:history:*',
+
+    shipperStatistics: userId =>
+        `shipper:statistics:${segment(userId)}:*`,
+
+    shipperHistory: userId =>
+        `shipper:history:${segment(userId)}:*`,
+
+    // ======================================
+    // DELIVERY PATTERNS
+    // ======================================
+
+    DELIVERY_LOCATIONS: 'delivery:location:*',
+
+    STORE_AVAILABLE_DELIVERIES:
+        'store:available-deliveries:*',
+
+    storeAvailableDeliveries: storeId =>
+        `store:available-deliveries:${segment(storeId)}:*`
 });
 
+// ==========================================
+// EXPORTS
+// ==========================================
+
 module.exports = {
+
     CACHE_NAMESPACE,
+
     CACHE_KEYS,
+
     CACHE_PATTERNS,
+
     hashParams
 };

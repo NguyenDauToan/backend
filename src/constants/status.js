@@ -39,8 +39,10 @@ const PAYMENT_STATUS = Object.freeze({
     CANCELLED: 'CANCELLED'
 });
 
+
 const DELIVERY_STATUS = Object.freeze({
     PENDING: 'PENDING',
+    AVAILABLE: 'AVAILABLE',
     ASSIGNED: 'ASSIGNED',
     PICKED_UP: 'PICKED_UP',
     IN_TRANSIT: 'IN_TRANSIT',
@@ -48,6 +50,7 @@ const DELIVERY_STATUS = Object.freeze({
     FAILED: 'FAILED',
     CANCELLED: 'CANCELLED'
 });
+
 
 const REVIEW_STATUS = Object.freeze({
     PENDING: 'PENDING',
@@ -157,6 +160,81 @@ function canTransitionOrder(currentStatus, nextStatus) {
         ?.includes(nextStatus) ?? false;
 }
 
+const DELIVERY_TRANSITIONS = Object.freeze({
+
+    [DELIVERY_STATUS.PENDING]: Object.freeze([
+        DELIVERY_STATUS.AVAILABLE,
+        DELIVERY_STATUS.CANCELLED
+    ]),
+
+    [DELIVERY_STATUS.AVAILABLE]: Object.freeze([
+        DELIVERY_STATUS.ASSIGNED,
+        DELIVERY_STATUS.CANCELLED
+    ]),
+
+    [DELIVERY_STATUS.ASSIGNED]: Object.freeze([
+        DELIVERY_STATUS.AVAILABLE,
+        DELIVERY_STATUS.PICKED_UP,
+        DELIVERY_STATUS.CANCELLED
+    ]),
+
+    [DELIVERY_STATUS.PICKED_UP]: Object.freeze([
+        DELIVERY_STATUS.IN_TRANSIT,
+        DELIVERY_STATUS.FAILED
+    ]),
+
+    [DELIVERY_STATUS.IN_TRANSIT]: Object.freeze([
+        DELIVERY_STATUS.DELIVERED,
+        DELIVERY_STATUS.FAILED
+    ]),
+
+    [DELIVERY_STATUS.DELIVERED]: Object.freeze([]),
+
+    [DELIVERY_STATUS.FAILED]: Object.freeze([
+        DELIVERY_STATUS.CANCELLED
+    ]),
+
+    [DELIVERY_STATUS.CANCELLED]: Object.freeze([])
+});
+
+function canTransitionDelivery(
+    currentStatus,
+    nextStatus
+) {
+    const allowedStatuses =
+        DELIVERY_TRANSITIONS[currentStatus];
+
+    return Boolean(
+        allowedStatuses &&
+        allowedStatuses.includes(nextStatus)
+    );
+}
+
+const ACTIVE_DELIVERY_STATUSES = Object.freeze([
+    DELIVERY_STATUS.ASSIGNED,
+    DELIVERY_STATUS.PICKED_UP,
+    DELIVERY_STATUS.IN_TRANSIT
+]);
+
+const TERMINAL_DELIVERY_STATUSES = Object.freeze([
+    DELIVERY_STATUS.DELIVERED,
+    DELIVERY_STATUS.CANCELLED
+]);
+
+function isActiveDeliveryStatus(status) {
+
+    return ACTIVE_DELIVERY_STATUSES.includes(
+        status
+    );
+}
+
+function isTerminalDeliveryStatus(status) {
+
+    return TERMINAL_DELIVERY_STATUSES.includes(
+        status
+    );
+}
+
 module.exports = {
     USER_STATUS,
     PRODUCT_STATUS,
@@ -174,5 +252,11 @@ module.exports = {
     TICKET_CATEGORY,
     AUDIT_STATUS,
     ORDER_TRANSITIONS,
-    canTransitionOrder
+    canTransitionOrder,
+    DELIVERY_TRANSITIONS,
+    canTransitionDelivery,
+    ACTIVE_DELIVERY_STATUSES,
+    TERMINAL_DELIVERY_STATUSES,
+    isActiveDeliveryStatus,
+    isTerminalDeliveryStatus
 };

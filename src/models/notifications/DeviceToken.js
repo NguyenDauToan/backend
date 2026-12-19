@@ -1,9 +1,14 @@
+
+'use strict';
+
 const mongoose = require('mongoose');
 
-const deviceTokenSchema = new mongoose.Schema(
+const { Schema } = mongoose;
+
+const deviceTokenSchema = new Schema(
     {
         userId: {
-            type: mongoose.Schema.Types.ObjectId,
+            type: Schema.Types.ObjectId,
             ref: 'User',
             required: true
         },
@@ -12,19 +17,31 @@ const deviceTokenSchema = new mongoose.Schema(
             type: String,
             required: true,
             unique: true,
+            trim: true,
             select: false
         },
 
         deviceId: {
             type: String,
-            required: true
+            required: true,
+            trim: true,
+            maxlength: 255
         },
 
-        deviceName: String,
+        deviceName: {
+            type: String,
+            trim: true,
+            maxlength: 150,
+            default: null
+        },
 
         platform: {
             type: String,
-            enum: ['ANDROID', 'IOS', 'WEB'],
+            enum: [
+                'ANDROID',
+                'IOS',
+                'WEB'
+            ],
             required: true
         },
 
@@ -33,12 +50,18 @@ const deviceTokenSchema = new mongoose.Schema(
             enum: [
                 'CUSTOMER',
                 'MANAGER',
-                'SUPPORT'
+                'SUPPORT',
+                'SHIPPER'
             ],
             required: true
         },
 
-        appVersion: String,
+        appVersion: {
+            type: String,
+            trim: true,
+            maxlength: 50,
+            default: null
+        },
 
         isActive: {
             type: Boolean,
@@ -51,9 +74,23 @@ const deviceTokenSchema = new mongoose.Schema(
         }
     },
     {
-        timestamps: true,
         collection: 'device_tokens',
-        versionKey: false
+        timestamps: true
+    }
+);
+
+// ==========================================
+// INDEXES
+// ==========================================
+
+deviceTokenSchema.index(
+    {
+        userId: 1,
+        deviceId: 1,
+        appType: 1
+    },
+    {
+        unique: true
     }
 );
 
@@ -62,16 +99,23 @@ deviceTokenSchema.index({
     isActive: 1
 });
 
-deviceTokenSchema.index(
-    {
-        userId: 1,
-        deviceId: 1,
-        appType: 1
-    },
-    { unique: true }
-);
+deviceTokenSchema.index({
+    appType: 1,
+    isActive: 1,
+    lastActiveAt: -1
+});
 
-module.exports = mongoose.model(
-    'DeviceToken',
-    deviceTokenSchema
-);
+deviceTokenSchema.set('toJSON', {
+    transform: function (doc, ret) {
+        delete ret.token;
+        delete ret.__v;
+        return ret;
+    }
+});
+
+module.exports =
+    mongoose.models.DeviceToken ||
+    mongoose.model(
+        'DeviceToken',
+        deviceTokenSchema
+    );

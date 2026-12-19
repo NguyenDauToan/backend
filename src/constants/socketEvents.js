@@ -4,7 +4,8 @@ const SOCKET_NAMESPACES = Object.freeze({
     CHAT: '/chat',
     NOTIFICATION: '/notification',
     ORDER: '/order',
-    DELIVERY: '/delivery'
+    DELIVERY: '/delivery',
+    SHIPPER: '/shipper'
 });
 
 const SOCKET_EVENTS = Object.freeze({
@@ -69,7 +70,72 @@ const SOCKET_EVENTS = Object.freeze({
     TICKET_UPDATED: 'ticket:updated',
 
     // Error
-    SOCKET_ERROR: 'socket:error'
+    SOCKET_ERROR: 'socket:error',
+
+    // ==========================================
+    // SHIPPER PRESENCE
+    // ==========================================
+
+    SHIPPER_HEARTBEAT:
+        'shipper:heartbeat',
+
+    SHIPPER_AVAILABILITY_UPDATE:
+        'shipper:availability-update',
+
+    SHIPPER_AVAILABILITY_UPDATED:
+        'shipper:availability-updated',
+
+    // ==========================================
+    // AVAILABLE DELIVERIES
+    // ==========================================
+
+    SHIPPER_DELIVERY_AVAILABLE:
+        'shipper:delivery-available',
+
+    SHIPPER_DELIVERY_REMOVED:
+        'shipper:delivery-removed',
+
+    SHIPPER_DELIVERY_ACCEPTED:
+        'shipper:delivery-accepted',
+
+    SHIPPER_DELIVERY_RELEASED:
+        'shipper:delivery-released',
+
+    SHIPPER_DELIVERY_REVOKED:
+        'shipper:delivery-revoked',
+
+    // ==========================================
+    // DELIVERY TRACKING
+    // ==========================================
+
+    SHIPPER_DELIVERY_PICKED_UP:
+        'shipper:delivery-picked-up',
+
+    SHIPPER_DELIVERY_STARTED:
+        'shipper:delivery-started',
+
+    SHIPPER_LOCATION_UPDATE:
+        'shipper:location-update',
+
+    SHIPPER_LOCATION_UPDATED:
+        'shipper:location-updated',
+
+    SHIPPER_DELIVERY_COMPLETED:
+        'shipper:delivery-completed',
+
+    SHIPPER_DELIVERY_FAILED:
+        'shipper:delivery-failed',
+
+    // ==========================================
+    // COD
+    // ==========================================
+
+    SHIPPER_COD_REPORTED:
+        'shipper:cod-reported',
+
+    SHIPPER_COD_RECONCILED:
+        'shipper:cod-reconciled',
+
 });
 
 const SOCKET_ROOMS = Object.freeze({
@@ -89,7 +155,20 @@ const SOCKET_ROOMS = Object.freeze({
         'staff:support',
 
     managers: () =>
-        'staff:managers'
+        'staff:managers',
+
+    shipper: (userId) =>
+        `shipper:${String(userId)}`,
+
+    storeShippers: (storeId) =>
+        `store:${String(storeId)}:shippers`,
+
+    storeAvailableDeliveries: (storeId) =>
+        `store:${String(storeId)}:available-deliveries`,
+
+    delivery: (deliveryId) =>
+        `delivery:${String(deliveryId)}`,
+
 });
 
 module.exports = {
