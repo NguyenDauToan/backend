@@ -1,3 +1,4 @@
+
 'use strict';
 
 const {
@@ -13,6 +14,27 @@ const ALLOWED_SOURCES = Object.freeze([
     'query',
     'params'
 ]);
+
+/**
+ * Normalize framework-generated query objects.
+ */
+function normalizeValidationInput(value, source) {
+    if (value == null) {
+        return {};
+    }
+
+    if (
+        (source === 'query' || source === 'params') &&
+        typeof value === 'object' &&
+        !Array.isArray(value)
+    ) {
+        return Object.fromEntries(
+            Object.entries(value)
+        );
+    }
+
+    return value;
+}
 
 function validate(schemas = {}) {
     for (const [source, schema] of Object.entries(schemas)) {
@@ -40,10 +62,22 @@ function validate(schemas = {}) {
             let input;
 
             try {
+                const normalizedInput =
+                    normalizeValidationInput(
+                        request[source],
+                        source
+                    );
+
                 input = sanitizeMongoInput(
-                    request[source] ?? {}
+                    normalizedInput
                 );
-            } catch {
+
+            } catch (error) {
+                request.log?.warn({
+                    source,
+                    errorName: error.name
+                }, 'Input sanitization failed');
+
                 errors.push({
                     source,
                     field: '',
@@ -53,7 +87,9 @@ function validate(schemas = {}) {
                 continue;
             }
 
-            const result = await schema.safeParseAsync(input);
+            const result = await schema.safeParseAsync(
+                input
+            );
 
             if (!result.success) {
                 for (const issue of result.error.issues) {

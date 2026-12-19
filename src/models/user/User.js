@@ -1,11 +1,17 @@
+
+'use strict';
+
 const mongoose = require('mongoose');
 
-const userSchema = new mongoose.Schema(
+const { Schema } = mongoose;
+
+const userSchema = new Schema(
     {
         fullName: {
             type: String,
             required: true,
             trim: true,
+            minlength: 2,
             maxlength: 100
         },
 
@@ -14,33 +20,62 @@ const userSchema = new mongoose.Schema(
             required: true,
             unique: true,
             lowercase: true,
-            trim: true
+            trim: true,
+            maxlength: 255
         },
 
         phone: {
             type: String,
-            trim: true
+            trim: true,
+            default: null,
+            maxlength: 20
         },
 
         passwordHash: {
             type: String,
-
+            select: false,
             required: function () {
                 return this.authProviders.includes('LOCAL');
-            },
+            }
+        },
 
-            select: false
+        authProviders: {
+            type: [{
+                type: String,
+                enum: ['LOCAL', 'GOOGLE']
+            }],
+            default: ['LOCAL'],
+            validate: {
+                validator: function (providers) {
+                    return providers.length > 0 &&
+                        new Set(providers).size === providers.length;
+                },
+                message: 'Invalid authentication providers'
+            }
+        },
+
+        googleId: {
+            type: String,
+            trim: true,
+            select: false,
+            default: null
+        },
+
+        googleLinkedAt: {
+            type: Date,
+            default: null
         },
 
         avatar: {
             type: String,
-            default: null
+            default: null,
+            trim: true
         },
 
         gender: {
             type: String,
             enum: ['MALE', 'FEMALE', 'OTHER'],
-            default: null
+            default: 'OTHER'
         },
 
         dateOfBirth: {
@@ -50,14 +85,25 @@ const userSchema = new mongoose.Schema(
 
         role: {
             type: String,
-            enum: ['CUSTOMER', 'SUPPORT', 'MANAGER'],
-            default: 'CUSTOMER'
+            enum: [
+                'CUSTOMER',
+                'SUPPORT',
+                'MANAGER',
+                'SHIPPER'
+            ],
+            default: 'CUSTOMER',
+            required: true
         },
 
         status: {
             type: String,
-            enum: ['ACTIVE', 'INACTIVE', 'BLOCKED'],
-            default: 'ACTIVE'
+            enum: [
+                'ACTIVE',
+                'INACTIVE',
+                'BLOCKED'
+            ],
+            default: 'ACTIVE',
+            required: true
         },
 
         isEmailVerified: {
@@ -83,52 +129,49 @@ const userSchema = new mongoose.Schema(
         deletedAt: {
             type: Date,
             default: null
-        },
-        authProviders: {
-            type: [{
-                type: String,
-
-                enum: [
-                    'LOCAL',
-                    'GOOGLE'
-                ]
-            }],
-
-            default: ['LOCAL'],
-
-            validate: {
-                validator: function (providers) {
-                    return (
-                        Array.isArray(providers) &&
-                        providers.length > 0 &&
-                        new Set(providers).size === providers.length
-                    );
-                },
-
-                message: 'Authentication providers không hợp lệ'
-            }
-        },
-
-        googleId: {
-            type: String,
-
-            trim: true,
-
-            select: false
-        },
-
-        googleLinkedAt: {
-            type: Date,
-
-            default: null
-        },
+        }
     },
     {
-        timestamps: true,
         collection: 'users',
-        versionKey: false
+        timestamps: true,
+        versionKey: '__v',
+        optimisticConcurrency: true
     }
 );
+
+// ==========================================
+// VALIDATION
+// ==========================================
+
+userSchema.pre('validate', function () {
+
+    const providers = this.authProviders || [];
+
+    if (
+        this.role !== 'CUSTOMER' &&
+        providers.includes('GOOGLE')
+    ) {
+        this.invalidate(
+            'authProviders',
+            'Staff accounts cannot use Google authentication'
+        );
+    }
+
+    if (
+        providers.includes('GOOGLE') &&
+        (this.isNew || this.isSelected('googleId')) &&
+        !this.googleId
+    ) {
+        this.invalidate(
+            'googleId',
+            'Google ID is required'
+        );
+    }
+});
+
+// ==========================================
+// INDEXES
+// ==========================================
 
 userSchema.index(
     { phone: 1 },
@@ -139,21 +182,41 @@ userSchema.index(
         }
     }
 );
-userSchema.pre('validate', function () {
-    const providers = this.authProviders || [];
 
-    if (
-        providers.includes('GOOGLE') &&
-        !this.googleId
-    ) {
-        this.invalidate(
-            'googleId',
+userSchema.index(
+    { googleId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: {
+            googleId: { $type: 'string' }
+        }
+    }
+);
 
-            'Google ID là bắt buộc'
-        );
+userSchema.index({
+    role: 1,
+    status: 1,
+    deletedAt: 1
+});
+
+userSchema.index({
+    createdAt: -1
+});
+
+// ==========================================
+// SERIALIZATION
+// ==========================================
+
+userSchema.set('toJSON', {
+    transform: function (doc, ret) {
+        delete ret.passwordHash;
+        delete ret.googleId;
+        delete ret.__v;
+
+        return ret;
     }
 });
-userSchema.index({ role: 1, status: 1 });
-userSchema.index({ createdAt: -1 });
 
-module.exports = mongoose.model('User', userSchema);
+module.exports =
+    mongoose.models.User ||
+    mongoose.model('User', userSchema);

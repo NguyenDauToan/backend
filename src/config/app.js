@@ -30,9 +30,9 @@ const appConfig = {
 
         bodyLimit: env.BODY_LIMIT,
 
-        maxParamLength: 200,
-
-        disableRequestLogging: false
+        routerOptions: {
+            maxParamLength: 200
+        },
     },
 
     pagination: {

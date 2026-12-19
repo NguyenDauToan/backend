@@ -19,6 +19,11 @@ const {
     User
 } = require('../models');
 
+const {
+    publishNotification,
+    safePublish
+} = require('../sockets/publisher');
+
 const env = require('../config/env');
 
 const {
@@ -41,6 +46,46 @@ const {
 const settingService = require('./setting');
 
 const logger = createLogger('notification-service');
+const {
+    enqueuePushNotification
+} = require('../queues/notification');
+
+async function enqueueNotificationPush(
+    notification
+) {
+
+    if (
+        !notification?._id ||
+        !notification?.userId
+    ) {
+        return false;
+    }
+
+    try {
+
+        await enqueuePushNotification(
+            notification.userId,
+
+            notification._id
+        );
+
+        return true;
+
+    } catch (error) {
+
+        logger.error(
+            {
+                err: error,
+
+                notificationId:
+                    String(notification._id)
+            },
+            'Failed to enqueue push notification'
+        );
+
+        return false;
+    }
+}
 
 class NotificationService {
 
@@ -135,10 +180,19 @@ class NotificationService {
             isRead: false
         });
 
-        await notification.save({
-            session: options.session
-        });
+        if (!options.session) {
 
+            await enqueueNotificationPush(
+                notification
+            );
+        }
+        await safePublish(
+            logger,
+            () => publishNotification(
+                userId,
+                notification
+            )
+        );
         return notification.toObject();
     }
 

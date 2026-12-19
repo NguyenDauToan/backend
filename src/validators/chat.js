@@ -129,23 +129,37 @@ const ticketListQuerySchema = paginationSchema.extend({
     ).optional()
 }).strict();
 
+
 const sendMessageBodySchema = z.preprocess(
-    value => {
+
+    (data) => {
+
         if (
-            !value ||
-            typeof value !== 'object' ||
-            Array.isArray(value)
+            !data ||
+            typeof data !== 'object' ||
+            Array.isArray(data)
         ) {
-            return value;
+            return data;
         }
 
         return {
-            ...value,
-            conversationId: '000000000000000000000000'
+            ...data,
+            conversationId: '000000000000000000000001'
         };
     },
+
     sendMessageSchema
-).transform(({ conversationId, ...data }) => data);
+
+).transform((data) => {
+
+    const {
+        conversationId,
+        ...body
+    } = data;
+
+    return body;
+});
+
 
 module.exports = {
     createConversationSchema,

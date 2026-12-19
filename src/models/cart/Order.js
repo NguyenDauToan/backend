@@ -209,7 +209,10 @@ const orderSchema = new mongoose.Schema(
             type: String,
             default: null
         },
-
+        expiresAt: {
+            type: Date,
+            default: null
+        },
         confirmedAt: Date,
         shippedAt: Date,
         deliveredAt: Date,
@@ -261,5 +264,10 @@ orderSchema.index(
 orderSchema.index({
     status: 1,
     completedAt: 1
+});
+orderSchema.index({
+    status: 1,
+    paymentStatus: 1,
+    expiresAt: 1
 });
 module.exports = mongoose.model('Order', orderSchema);

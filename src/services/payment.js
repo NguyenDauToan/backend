@@ -29,6 +29,52 @@ const {
     generatePaymentCode
 } = require('../utils/orderCode');
 
+const deliveryRepository = require('../repositories/delivery');
+
+const {
+    publishPaymentUpdated,
+    publishOrderUpdated,
+    safePublish
+} = require('../sockets/publisher');
+
+const {
+    SOCKET_EVENTS
+} = require('../constants');
+
+const {
+    createLogger
+} = require('../utils/logger');
+
+const logger = createLogger('payment-service');
+
+async function publishPaymentRealtime(
+    orderId,
+    event
+) {
+
+    await safePublish(logger, async () => {
+
+        const order = await Order.findById(orderId)
+            .select(
+                '_id userId orderCode status ' +
+                'paymentStatus totalAmount updatedAt'
+            )
+            .lean()
+            .exec();
+
+        if (!order) {
+            return;
+        }
+
+        publishPaymentUpdated(
+            order,
+            event
+        );
+
+        publishOrderUpdated(order);
+    });
+}
+
 class PaymentService {
 
     // ==========================
@@ -221,7 +267,7 @@ class PaymentService {
     ) {
         this.assertManager(actor);
 
-        return mongoose.connection.transaction(
+        const result = await mongoose.connection.transaction(
             async session => {
                 const order = await Order.findById(
                     orderId
@@ -263,14 +309,38 @@ class PaymentService {
                     );
                 }
 
+
                 if (payment.status === PAYMENT_STATUS.SUCCESS) {
-                    return this.serialize(payment);
+
+                    if (data.amount !== payment.amount) {
+                        throw new ConflictError(
+                            'Số tiền không khớp với giao dịch đã xác nhận'
+                        );
+                    }
+
+                    if (
+                        order.paymentMethod === PAYMENT_METHODS.BANK_TRANSFER &&
+                        (
+                            typeof data.transactionId !== 'string' ||
+                            data.transactionId.trim() !== payment.transactionId
+                        )
+                    ) {
+                        throw new ConflictError(
+                            'Mã giao dịch không khớp với giao dịch đã xác nhận'
+                        );
+                    }
+
+                    return {
+                        payment: this.serialize(payment),
+                        isNew: false
+                    };
                 }
+
 
                 if (
                     payment.status !== PAYMENT_STATUS.PENDING ||
                     order.paymentStatus !==
-                        ORDER_PAYMENT_STATUS.UNPAID
+                    ORDER_PAYMENT_STATUS.UNPAID
                 ) {
                     throw new ConflictError(
                         'Giao dịch không thể xác nhận'
@@ -289,7 +359,7 @@ class PaymentService {
 
                 if (
                     order.paymentMethod ===
-                        PAYMENT_METHODS.COD &&
+                    PAYMENT_METHODS.COD &&
                     order.status !== ORDER_STATUS.DELIVERED
                 ) {
                     throw new ConflictError(
@@ -299,7 +369,7 @@ class PaymentService {
 
                 if (
                     order.paymentMethod ===
-                        PAYMENT_METHODS.BANK_TRANSFER
+                    PAYMENT_METHODS.BANK_TRANSFER
                 ) {
                     if (
                         typeof data.transactionId !== 'string' ||
@@ -314,7 +384,60 @@ class PaymentService {
                     payment.transactionId =
                         data.transactionId.trim();
                 }
+                // ==========================================
+                // INTERNAL SHIPPER COD RECONCILIATION
+                // ==========================================
 
+                if (
+
+                    order.paymentMethod ===
+
+                    PAYMENT_METHODS.COD
+                ) {
+
+                    const delivery =
+                        await deliveryRepository.findByOrderId(
+
+                            orderId,
+
+                            { session }
+                        );
+
+                    if (
+
+                        !delivery ||
+
+                        !delivery.shipperId ||
+
+                        String(delivery.storeId) !==
+
+                        String(order.storeId)
+                    ) {
+
+                        throw new ConflictError(
+                            'Không tìm thấy giao dịch COD của Shipper'
+                        );
+                    }
+
+                    const reconciled =
+                        await deliveryRepository.reconcileCod(
+
+                            delivery._id,
+
+                            actor.id,
+
+                            payment.amount,
+
+                            { session }
+                        );
+
+                    if (!reconciled) {
+
+                        throw new ConflictError(
+                            'Tiền COD chưa được báo cáo hoặc số tiền đối soát không hợp lệ'
+                        );
+                    }
+                }
                 payment.status = PAYMENT_STATUS.SUCCESS;
 
                 payment.processedAt = new Date();
@@ -350,9 +473,21 @@ class PaymentService {
                     }
                 ], { session });
 
-                return this.serialize(payment);
+                return {
+                    payment: this.serialize(payment),
+                    isNew: true
+                };
             }
         );
+        if (result.isNew) {
+
+            await publishPaymentRealtime(
+                orderId,
+                SOCKET_EVENTS.PAYMENT_SUCCESS
+            );
+        }
+
+        return result.payment;
     }
 
     // ==========================
@@ -416,7 +551,7 @@ class PaymentService {
         const transactionId =
             data.transactionId.trim();
 
-        return mongoose.connection.transaction(
+        const result = await mongoose.connection.transaction(
             async session => {
                 const order = await Order.findById(
                     orderId
@@ -471,7 +606,7 @@ class PaymentService {
                     if (
                         existing.type !== 'REFUND' ||
                         String(existing.orderId) !==
-                            String(orderId) ||
+                        String(orderId) ||
                         existing.amount !== data.amount
                     ) {
                         throw new ConflictError(
@@ -479,7 +614,10 @@ class PaymentService {
                         );
                     }
 
-                    return this.serialize(existing);
+                    return {
+                        payment: this.serialize(existing),
+                        isNew: false
+                    };
                 }
 
                 // Serialize concurrent refund requests.
@@ -581,9 +719,19 @@ class PaymentService {
                     }
                 ], { session });
 
-                return this.serialize(refund);
+                return {
+                    payment: this.serialize(refund),
+                    isNew: true
+                };
             }
         );
+        if (result.isNew) {
+            await publishPaymentRealtime(
+                orderId,
+                SOCKET_EVENTS.PAYMENT_REFUNDED
+            );
+        }
+        return result.payment;
     }
 }
 

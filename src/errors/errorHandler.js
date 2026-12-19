@@ -21,7 +21,16 @@ function errorHandler(error, request, reply) {
         route: request.routeOptions?.url,
         statusCode,
         errorCode: mappedError.code,
-        errorName: error?.name
+        errorName: error?.name,
+        mongoErrorCode: error.code,
+
+        mongoErrorCodeName: error.codeName,
+
+        originalMessage: error.message,
+
+        originalStack: error.stack,
+
+        errorLabels: error.errorLabels
     };
 
     // Server error

@@ -24,7 +24,11 @@ const refreshTokenSchema = new mongoose.Schema(
             type: String,
             default: null
         },
-
+        clientType: {
+            type: String,
+            enum: ['WEB', 'MOBILE'],
+            default: null
+        },
         ipAddress: {
             type: String,
             default: null

@@ -28,8 +28,10 @@ module.exports = {
     notification: require('./notification'),
 
     delivery: require('./delivery'),
-    
+
     dashboard: require('./dashboard'),
 
     setting: require('./setting'),
+
+    payment: require('./payment')
 };

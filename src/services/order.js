@@ -19,6 +19,17 @@ const {
 } = require('../models');
 
 const {
+    publishOrderCreated,
+    publishOrderUpdated,
+    safePublish
+} = require('../sockets/publisher');
+const {
+    createLogger
+} = require('../utils/logger');
+
+const logger = createLogger('order-service');
+
+const {
     ROLES,
     ERROR_CODES,
     ORDER_STATUS,
@@ -51,9 +62,83 @@ const {
     haversineDistance
 } = require('../utils/geo');
 
+
+
 const deliveryService = require('./delivery');
 
 const paymentService = require('./payment');
+
+const settingService = require('./setting');
+
+const {
+    scheduleOrderExpiration,
+    DEFAULT_TIMEOUT_MINUTES
+} = require('../queues/order');
+
+async function publishOrderRealtime(
+    orderId,
+    isNew = false
+) {
+    await safePublish(logger, async () => {
+
+        const order = await Order.findById(orderId)
+            .select(
+                '_id userId orderCode status ' +
+                'paymentStatus totalAmount updatedAt'
+            )
+            .lean()
+            .exec();
+
+        if (!order) {
+            return;
+        }
+
+        if (isNew) {
+
+            publishOrderCreated(order);
+
+        } else {
+
+            publishOrderUpdated(order);
+        }
+    });
+}
+
+async function enqueueOrderExpiration(order) {
+
+    if (
+        !order ||
+        order.status !== ORDER_STATUS.PENDING ||
+        order.paymentStatus !==
+        ORDER_PAYMENT_STATUS.UNPAID ||
+        !order.expiresAt
+    ) {
+        return false;
+    }
+
+    try {
+
+        await scheduleOrderExpiration(
+            order._id,
+            new Date(order.expiresAt)
+        );
+
+        return true;
+
+    } catch (error) {
+
+        logger.error(
+            {
+                err: error,
+
+                orderId: String(order._id)
+            },
+            'Failed to schedule order expiration'
+        );
+
+        return false;
+    }
+}
 
 class OrderService {
 
@@ -221,7 +306,7 @@ class OrderService {
             if (
                 !product ||
                 String(product._id) !==
-                    String(item.productId)
+                String(item.productId)
             ) {
                 throw new ConflictError(
                     'Sản phẩm không còn được bán',
@@ -414,7 +499,7 @@ class OrderService {
                     shippingFee,
 
                     voucher.maxDiscountAmount ??
-                        shippingFee
+                    shippingFee
                 );
 
                 break;
@@ -878,8 +963,28 @@ class OrderService {
 
         const orderCode = generateOrderCode();
 
+        const configuredTimeout =
+            await settingService.getValue(
+                'order.pendingTimeoutMinutes'
+            );
+
+        const timeoutMinutes =
+            Number.isSafeInteger(configuredTimeout) &&
+                configuredTimeout >= 1 &&
+                configuredTimeout <= 10080
+
+                ? configuredTimeout
+
+                : DEFAULT_TIMEOUT_MINUTES;
+
+        const expiresAt = new Date(
+            Date.now() + timeoutMinutes * 60 * 1000
+        );
+
+        let result;
+
         try {
-            return await mongoose.connection.transaction(
+            result = await mongoose.connection.transaction(
                 async session => {
                     const duplicate =
                         await Order.findOne({
@@ -891,7 +996,11 @@ class OrderService {
                             .exec();
 
                     if (duplicate) {
-                        return this.serialize(duplicate);
+                        return {
+                            order: this.serialize(duplicate),
+                            orderId: String(duplicate._id),
+                            isNew: false
+                        };
                     }
 
                     // Serialize checkout per customer.
@@ -1125,6 +1234,10 @@ class OrderService {
 
                         status: ORDER_STATUS.PENDING,
 
+                        expiresAt:
+                            totals.totalAmount === 0
+                                ? null
+                                : expiresAt,
                         customerNote:
                             data.customerNote,
 
@@ -1203,7 +1316,11 @@ class OrderService {
                         );
                     }
 
-                    return this.serialize(order);
+                    return {
+                        order: this.serialize(order),
+                        orderId: String(order._id),
+                        isNew: true
+                    };
                 }
             );
 
@@ -1223,6 +1340,22 @@ class OrderService {
 
             throw error;
         }
+        if (result.isNew) {
+
+            await Promise.all([
+
+                publishOrderRealtime(
+                    result.orderId,
+                    true
+                ),
+
+                enqueueOrderExpiration(
+                    result.order
+                )
+            ]);
+        }
+
+        return result.order;
     }
 
     // ==========================
@@ -1378,6 +1511,162 @@ class OrderService {
         };
     }
 
+
+    // ==========================================
+    // EXPIRE PENDING ORDER
+    // INTERNAL SYSTEM USE ONLY
+    // ==========================================
+
+    async expirePendingOrder(
+        orderId,
+        expiresAt
+    ) {
+        if (
+            !Number.isSafeInteger(expiresAt) ||
+            expiresAt <= 0
+        ) {
+            throw new BadRequestError(
+                'Thời gian hết hạn không hợp lệ'
+            );
+        }
+
+        if (Date.now() < expiresAt) {
+            return {
+                expired: false,
+
+                reason: 'NOT_EXPIRED'
+            };
+        }
+
+        const result =
+            await mongoose.connection.transaction(
+                async session => {
+
+                    const order = await Order.findOne({
+                        _id: orderId,
+
+                        status: ORDER_STATUS.PENDING,
+
+                        paymentStatus:
+                            ORDER_PAYMENT_STATUS.UNPAID,
+
+                        expiresAt: {
+                            $eq: new Date(expiresAt),
+
+                            $lte: new Date()
+                        }
+                    })
+                        .session(session)
+                        .exec();
+
+                    if (!order) {
+                        return {
+                            expired: false,
+
+                            reason:
+                                'ORDER_NOT_ELIGIBLE'
+                        };
+                    }
+
+                    // Release reserved inventory.
+                    for (const item of order.items) {
+
+                        await this.changeInventory({
+                            order,
+
+                            item,
+
+                            type: 'RELEASE',
+
+                            actorId: null,
+
+                            session
+                        });
+                    }
+
+                    // Release reserved voucher.
+                    await this.releaseVoucher(
+                        order,
+                        session
+                    );
+
+                    // Cancel pending payment.
+                    await paymentService.cancelPendingPayment(
+                        order._id,
+                        { session }
+                    );
+
+                    // Cancel delivery.
+                    await deliveryService.transitionStatus(
+                        order._id,
+
+                        DELIVERY_STATUS.CANCELLED,
+
+                        {},
+
+                        { session }
+                    );
+
+                    order.status =
+                        ORDER_STATUS.CANCELLED;
+
+                    order.cancellationReason =
+                        'Đơn hàng quá thời gian chờ xác nhận';
+
+                    order.cancelledAt =
+                        new Date();
+
+                    await order.save({
+                        session
+                    });
+
+                    await AuditLog.create([
+                        {
+                            role: 'SYSTEM',
+
+                            action: 'ORDER_EXPIRED',
+
+                            resource: 'Order',
+
+                            resourceId: order._id,
+
+                            description:
+                                'Hệ thống tự động hủy đơn quá hạn',
+
+                            oldData: {
+                                status:
+                                    ORDER_STATUS.PENDING
+                            },
+
+                            newData: {
+                                status:
+                                    ORDER_STATUS.CANCELLED
+                            },
+
+                            status: 'SUCCESS'
+                        }
+                    ], { session });
+
+                    return {
+                        expired: true,
+
+                        order:
+                            this.serialize(order)
+                    };
+                }
+            );
+
+        // Publish only after transaction commit.
+        if (result.expired) {
+
+            await publishOrderRealtime(
+                orderId
+            );
+        }
+
+        return result;
+    }
+
     // ==========================
     // CANCEL ORDER
     // ==========================
@@ -1389,8 +1678,7 @@ class OrderService {
         ].includes(actor.role)) {
             throw new ForbiddenError();
         }
-
-        return mongoose.connection.transaction(
+        const result = await mongoose.connection.transaction(
             async session => {
                 const filter = {
                     _id: orderId
@@ -1415,7 +1703,10 @@ class OrderService {
                     order.status ===
                     ORDER_STATUS.CANCELLED
                 ) {
-                    return this.serialize(order);
+                    return {
+                        order: this.serialize(order),
+                        isUpdated: false
+                    };
                 }
 
                 const allowed =
@@ -1469,6 +1760,7 @@ class OrderService {
                     { session }
                 );
 
+
                 order.status = ORDER_STATUS.CANCELLED;
 
                 order.cancellationReason =
@@ -1478,25 +1770,45 @@ class OrderService {
 
                 await order.save({ session });
 
-                return this.serialize(order);
+                return {
+                    order: this.serialize(order),
+                    isUpdated: true
+                };
             }
         );
+
+        // REALTIME AFTER TRANSACTION COMMIT
+
+        if (result.isUpdated) {
+            await publishOrderRealtime(orderId);
+        }
+
+        return result.order;
     }
+
 
     // ==========================
     // UPDATE ORDER STATUS
     // ==========================
+
+    // ==========================================
+    // UPDATE ORDER STATUS
+    // ==========================================
 
     async updateOrderStatus(
         orderId,
         data,
         actor
     ) {
+
         this.assertManager(actor);
 
         const nextStatus = data.status;
 
-        if (nextStatus === ORDER_STATUS.CANCELLED) {
+        if (
+            nextStatus === ORDER_STATUS.CANCELLED
+        ) {
+
             return this.cancelOrder(
                 orderId,
                 data.reason,
@@ -1504,174 +1816,236 @@ class OrderService {
             );
         }
 
-        if (nextStatus === ORDER_STATUS.RETURNED) {
+        if (
+            nextStatus === ORDER_STATUS.RETURNED
+        ) {
+
             throw new BadRequestError(
                 'Sử dụng chức năng xác nhận hàng hoàn'
             );
         }
 
-        return mongoose.connection.transaction(
-            async session => {
-                const order =
-                    await Order.findById(orderId)
-                        .session(session)
-                        .exec();
+        // SHIPPING và DELIVERED chỉ được
+        // thực hiện thông qua nghiệp vụ Shipper.
 
-                if (!order) {
-                    throw new NotFoundError(
-                        'Không tìm thấy đơn hàng'
-                    );
-                }
+        if ([
 
-                if (order.status === nextStatus) {
-                    return this.serialize(order);
-                }
+            ORDER_STATUS.SHIPPING,
 
-                if (!canTransitionOrder(
-                    order.status,
-                    nextStatus
-                )) {
-                    throw new ConflictError(
-                        'Không thể chuyển trạng thái đơn hàng',
-                        ERROR_CODES.INVALID_ORDER_TRANSITION
-                    );
-                }
+            ORDER_STATUS.DELIVERED
 
-                switch (nextStatus) {
-                    case ORDER_STATUS.CONFIRMED:
-                        order.confirmedAt = new Date();
+        ].includes(nextStatus)) {
 
-                        break;
+            throw new ConflictError(
+                'Shipper phải xác nhận lấy hàng hoặc giao hàng thành công'
+            );
+        }
 
-                    case ORDER_STATUS.SHIPPING:
-                        if (
-                            order.paymentMethod ===
-                                'BANK_TRANSFER' &&
-                            order.paymentStatus !==
-                                ORDER_PAYMENT_STATUS.PAID
-                        ) {
-                            throw new ConflictError(
-                                'Đơn chuyển khoản chưa thanh toán'
-                            );
-                        }
+        const result =
+            await mongoose.connection.transaction(
 
-                        for (const item of order.items) {
-                            await this.changeInventory({
-                                order,
+                async session => {
 
-                                item,
+                    const order =
+                        await Order.findById(orderId)
 
-                                type: 'SALE',
+                            .session(session)
 
-                                actorId: actor.id,
+                            .exec();
 
-                                session
-                            });
-                        }
+                    if (!order) {
 
-                        await deliveryService.transitionStatus(
-                            order._id,
-
-                            DELIVERY_STATUS.PICKED_UP,
-
-                            {},
-
-                            { session }
+                        throw new NotFoundError(
+                            'Không tìm thấy đơn hàng'
                         );
+                    }
 
-                        await deliveryService.transitionStatus(
-                            order._id,
+                    if (order.status === nextStatus) {
 
-                            DELIVERY_STATUS.IN_TRANSIT,
+                        return {
 
-                            {},
+                            order: this.serialize(order),
 
-                            { session }
+                            isUpdated: false
+                        };
+                    }
+
+                    if (!canTransitionOrder(
+                        order.status,
+                        nextStatus
+                    )) {
+
+                        throw new ConflictError(
+
+                            'Không thể chuyển trạng thái đơn hàng',
+
+                            ERROR_CODES.INVALID_ORDER_TRANSITION
                         );
+                    }
 
-                        order.shippedAt = new Date();
+                    switch (nextStatus) {
 
-                        break;
+                        // ==========================
+                        // CONFIRMED
+                        // ==========================
 
-                    case ORDER_STATUS.DELIVERED:
-                        await deliveryService.transitionStatus(
-                            order._id,
+                        case ORDER_STATUS.CONFIRMED:
 
-                            DELIVERY_STATUS.DELIVERED,
+                            order.confirmedAt =
+                                new Date();
 
-                            {},
+                            break;
 
-                            { session }
-                        );
+                        // ==========================
+                        // PACKED
+                        // ==========================
 
-                        order.deliveredAt = new Date();
+                        case ORDER_STATUS.PACKED:
 
-                        break;
+                            if (
 
-                    case ORDER_STATUS.COMPLETED:
-                        if (
-                            order.paymentStatus !==
-                            ORDER_PAYMENT_STATUS.PAID
-                        ) {
-                            throw new ConflictError(
-                                'Đơn hàng chưa thanh toán'
-                            );
-                        }
+                                ![
+                                    'COD',
+                                    'BANK_TRANSFER'
+                                ].includes(
+                                    order.paymentMethod
+                                ) ||
 
-                        if (order.voucherId) {
-                            const result =
-                                await VoucherUsage.updateOne(
-                                    {
-                                        orderId: order._id,
+                                ![
+                                    ORDER_PAYMENT_STATUS.UNPAID,
 
-                                        voucherId:
-                                            order.voucherId,
+                                    ORDER_PAYMENT_STATUS.PAID
 
-                                        status: 'RESERVED'
-                                    },
-                                    {
-                                        $set: {
-                                            status: 'USED',
+                                ].includes(order.paymentStatus) ||
 
-                                            usedAt: new Date()
-                                        }
-                                    },
-                                    { session }
-                                );
+                                (
+                                    order.paymentMethod ===
+                                    'BANK_TRANSFER' &&
 
-                            if (!result.modifiedCount) {
+                                    order.paymentStatus !==
+                                    ORDER_PAYMENT_STATUS.PAID
+                                )
+                            ) {
+
                                 throw new ConflictError(
-                                    'Dữ liệu voucher không hợp lệ'
+                                    'Đơn hàng chưa đủ điều kiện thanh toán để xuất giao'
                                 );
                             }
-                        }
 
-                        for (const item of order.items) {
-                            await Product.updateOne(
-                                { _id: item.productId },
-                                {
-                                    $inc: {
-                                        soldCount:
-                                            item.quantity
-                                    }
-                                },
+                            // Đóng gói xong:
+                            // mở đơn cho Shipper tự nhận.
+
+                            await deliveryService.transitionStatus(
+
+                                order._id,
+
+                                DELIVERY_STATUS.AVAILABLE,
+
+                                {},
+
                                 { session }
                             );
-                        }
 
-                        order.completedAt = new Date();
+                            // Không trừ kho tại đây.
 
-                        break;
-                }
+                            break;
 
-                const previousStatus = order.status;
+                        // ==========================
+                        // COMPLETED
+                        // ==========================
 
-                order.status = nextStatus;
+                        case ORDER_STATUS.COMPLETED:
 
-                await order.save({ session });
+                            if (
 
-                await AuditLog.create([
-                    {
+                                order.paymentStatus !==
+
+                                ORDER_PAYMENT_STATUS.PAID
+                            ) {
+
+                                throw new ConflictError(
+                                    'Đơn hàng chưa thanh toán'
+                                );
+                            }
+
+                            // Xác nhận voucher đã sử dụng.
+
+                            if (order.voucherId) {
+
+                                const result =
+                                    await VoucherUsage.updateOne(
+
+                                        {
+                                            orderId: order._id,
+
+                                            voucherId:
+                                                order.voucherId,
+
+                                            status: 'RESERVED'
+                                        },
+
+                                        {
+                                            $set: {
+
+                                                status: 'USED',
+
+                                                usedAt: new Date()
+                                            }
+                                        },
+
+                                        { session }
+                                    );
+
+                                if (!result.modifiedCount) {
+
+                                    throw new ConflictError(
+                                        'Dữ liệu voucher không hợp lệ'
+                                    );
+                                }
+                            }
+
+                            // Cập nhật số lượng sản phẩm đã bán.
+
+                            for (const item of order.items) {
+
+                                await Product.updateOne(
+
+                                    {
+                                        _id: item.productId
+                                    },
+
+                                    {
+                                        $inc: {
+
+                                            soldCount:
+                                                item.quantity
+                                        }
+                                    },
+
+                                    { session }
+                                );
+                            }
+
+                            order.completedAt =
+                                new Date();
+
+                            break;
+                    }
+
+                    const previousStatus =
+                        order.status;
+
+                    order.status =
+                        nextStatus;
+
+                    await order.save({ session });
+
+                    // ==========================
+                    // AUDIT LOG
+                    // ==========================
+
+                    await AuditLog.create([{
+
                         userId: actor.id,
 
                         role: actor.role,
@@ -1683,164 +2057,260 @@ class OrderService {
                         resourceId: order._id,
 
                         oldData: {
+
                             status: previousStatus
                         },
 
                         newData: {
+
                             status: nextStatus
                         },
 
                         status: 'SUCCESS'
-                    }
-                ], { session });
 
-                return this.serialize(order);
-            }
-        );
+                    }], { session });
+
+                    return {
+
+                        order: this.serialize(order),
+
+                        isUpdated: true
+                    };
+                }
+            );
+
+        // Realtime sau transaction commit.
+
+        if (result.isUpdated) {
+
+            await publishOrderRealtime(
+                orderId
+            );
+        }
+
+        return result.order;
     }
-
     // ==========================
     // CONFIRM RETURNED GOODS
     // ==========================
+
+    // ==========================================
+    // CONFIRM RETURNED GOODS
+    // ==========================================
 
     async confirmReturnedGoods(
         orderId,
         data,
         actor
     ) {
+
         this.assertManager(actor);
 
         if (data.goodsReceived !== true) {
+
             throw new BadRequestError(
                 'Phải xác nhận đã nhận lại hàng thực tế'
             );
         }
 
-        return mongoose.connection.transaction(
-            async session => {
-                const order =
-                    await Order.findById(orderId)
-                        .session(session)
-                        .exec();
+        const result =
+            await mongoose.connection.transaction(
 
-                if (!order) {
-                    throw new NotFoundError(
-                        'Không tìm thấy đơn hàng'
-                    );
-                }
+                async session => {
 
-                if (
-                    order.status ===
-                    ORDER_STATUS.RETURNED
-                ) {
-                    return this.serialize(order);
-                }
+                    const order =
+                        await Order.findById(orderId)
 
-                if (![
-                    ORDER_STATUS.SHIPPING,
-                    ORDER_STATUS.DELIVERED,
-                    ORDER_STATUS.COMPLETED
-                ].includes(order.status)) {
-                    throw new ConflictError(
-                        'Đơn hàng không đủ điều kiện hoàn hàng'
-                    );
-                }
+                            .session(session)
 
-                const previousStatus = order.status;
+                            .exec();
 
-                if (
-                    previousStatus ===
-                    ORDER_STATUS.SHIPPING
-                ) {
-                    await deliveryService.transitionStatus(
-                        order._id,
+                    if (!order) {
 
-                        DELIVERY_STATUS.FAILED,
+                        throw new NotFoundError(
+                            'Không tìm thấy đơn hàng'
+                        );
+                    }
 
-                        {
-                            failureReason:
-                                data.reason ||
-                                'Hàng đã được trả về'
-                        },
-
-                        { session }
-                    );
-
-                    await deliveryService.transitionStatus(
-                        order._id,
-
-                        DELIVERY_STATUS.CANCELLED,
-
-                        {},
-
-                        { session }
-                    );
-                }
-
-                for (const item of order.items) {
-                    await this.changeInventory({
-                        order,
-
-                        item,
-
-                        type: 'RETURN',
-
-                        actorId: actor.id,
-
-                        session
-                    });
+                    // Idempotency.
 
                     if (
-                        previousStatus ===
-                        ORDER_STATUS.COMPLETED
+
+                        order.status ===
+
+                        ORDER_STATUS.RETURNED
                     ) {
-                        const result =
-                            await Product.updateOne(
-                                {
-                                    _id: item.productId,
 
-                                    soldCount: {
-                                        $gte: item.quantity
-                                    }
-                                },
-                                {
-                                    $inc: {
-                                        soldCount:
-                                            -item.quantity
-                                    }
-                                },
-                                { session }
-                            );
+                        return {
 
-                        if (!result.modifiedCount) {
-                            throw new ConflictError(
-                                'Dữ liệu số lượng đã bán không nhất quán'
-                            );
+                            order: this.serialize(order),
+
+                            isUpdated: false
+                        };
+                    }
+
+                    if (![
+
+                        ORDER_STATUS.SHIPPING,
+
+                        ORDER_STATUS.DELIVERED,
+
+                        ORDER_STATUS.COMPLETED
+
+                    ].includes(order.status)) {
+
+                        throw new ConflictError(
+                            'Đơn hàng không đủ điều kiện hoàn hàng'
+                        );
+                    }
+
+                    // Đơn COD đã giao thành công
+                    // phải đối soát tiền trước khi hoàn hàng.
+
+                    if (
+
+                        order.status ===
+                        ORDER_STATUS.DELIVERED &&
+
+                        order.paymentMethod === 'COD' &&
+
+                        order.paymentStatus !==
+                        ORDER_PAYMENT_STATUS.PAID
+                    ) {
+
+                        throw new ConflictError(
+                            'Cần đối soát tiền COD trước khi xác nhận hàng hoàn'
+                        );
+                    }
+
+                    const previousStatus =
+                        order.status;
+
+                    // ==========================
+                    // FAILED DELIVERY RETURN
+                    // ==========================
+
+                    if (
+
+                        previousStatus ===
+
+                        ORDER_STATUS.SHIPPING
+                    ) {
+
+                        await deliveryService.confirmFailedReturn(
+
+                            order._id,
+
+                            { session }
+                        );
+                    }
+
+                    // ==========================
+                    // RESTORE INVENTORY
+                    // ==========================
+
+                    for (const item of order.items) {
+
+                        await this.changeInventory({
+
+                            order,
+
+                            item,
+
+                            type: 'RETURN',
+
+                            actorId: actor.id,
+
+                            session
+                        });
+
+                        // Giảm soldCount nếu đơn
+                        // đã hoàn thành trước đó.
+
+                        if (
+
+                            previousStatus ===
+
+                            ORDER_STATUS.COMPLETED
+                        ) {
+
+                            const result =
+                                await Product.updateOne(
+
+                                    {
+                                        _id: item.productId,
+
+                                        soldCount: {
+
+                                            $gte: item.quantity
+                                        }
+                                    },
+
+                                    {
+                                        $inc: {
+
+                                            soldCount:
+                                                -item.quantity
+                                        }
+                                    },
+
+                                    { session }
+                                );
+
+                            if (!result.modifiedCount) {
+
+                                throw new ConflictError(
+                                    'Dữ liệu số lượng đã bán không nhất quán'
+                                );
+                            }
                         }
                     }
-                }
 
-                if (
-                    previousStatus !==
-                    ORDER_STATUS.COMPLETED
-                ) {
-                    await this.releaseVoucher(
-                        order,
-                        session
+                    // ==========================
+                    // RELEASE RESERVED VOUCHER
+                    // ==========================
+
+                    if (
+
+                        previousStatus !==
+
+                        ORDER_STATUS.COMPLETED
+                    ) {
+
+                        await this.releaseVoucher(
+
+                            order,
+
+                            session
+                        );
+                    }
+
+                    // ==========================
+                    // CANCEL PENDING PAYMENT
+                    // ==========================
+
+                    await paymentService.cancelPendingPayment(
+
+                        order._id,
+
+                        { session }
                     );
-                }
 
-                await paymentService.cancelPendingPayment(
-                    order._id,
-                    { session }
-                );
+                    // ==========================
+                    // UPDATE ORDER
+                    // ==========================
 
-                order.status = ORDER_STATUS.RETURNED;
+                    order.status =
+                        ORDER_STATUS.RETURNED;
 
-                await order.save({ session });
+                    await order.save({ session });
 
-                await AuditLog.create([
-                    {
+                    // ==========================
+                    // AUDIT LOG
+                    // ==========================
+
+                    await AuditLog.create([{
+
                         userId: actor.id,
 
                         role: actor.role,
@@ -1852,24 +2322,43 @@ class OrderService {
                         resourceId: order._id,
 
                         description:
+
                             data.reason ||
+
                             'Xác nhận đã nhận lại hàng',
 
                         oldData: {
+
                             status: previousStatus
                         },
 
                         newData: {
-                            status: ORDER_STATUS.RETURNED
+
+                            status:
+                                ORDER_STATUS.RETURNED
                         },
 
                         status: 'SUCCESS'
-                    }
-                ], { session });
 
-                return this.serialize(order);
-            }
-        );
+                    }], { session });
+
+                    return {
+
+                        order: this.serialize(order),
+
+                        isUpdated: true
+                    };
+                }
+            );
+
+        if (result.isUpdated) {
+
+            await publishOrderRealtime(
+                orderId
+            );
+        }
+
+        return result.order;
     }
 }
 

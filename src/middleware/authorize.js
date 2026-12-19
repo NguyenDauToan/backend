@@ -107,6 +107,23 @@ function requireAllPermissions(...permissions) {
     };
 }
 
+async function shipperOnly(request, reply) {
+
+    if (!request.user) {
+
+        throw new UnauthorizedError(
+            'Authentication required'
+        );
+    }
+
+    if (request.user.role !== ROLES.SHIPPER) {
+
+        throw new ForbiddenError(
+            'Shipper access required'
+        );
+    }
+}
+
 const customerOnly = authorize(ROLES.CUSTOMER);
 
 const supportOnly = authorize(ROLES.SUPPORT);
@@ -126,5 +143,6 @@ module.exports = {
     customerOnly,
     supportOnly,
     managerOnly,
-    staffOnly
+    staffOnly,
+    shipperOnly
 };

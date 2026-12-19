@@ -46,5 +46,7 @@ module.exports = {
     // Business management
     dashboard: require('./dashboard'),
 
-    setting: require('./setting')
+    setting: require('./setting'),
+
+    shipper: require('./shipper'),
 };
