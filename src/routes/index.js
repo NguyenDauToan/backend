@@ -58,6 +58,7 @@ const uploadRoutes = require('./upload');
 // Health check
 const healthRoutes = require('./health');
 
+const shipperAppRoutes = require('./shipperApp');
 
 async function apiRoutes(app) {
 
@@ -98,6 +99,8 @@ async function apiRoutes(app) {
     await app.register(uploadRoutes);
 
     await app.register(healthRoutes);
+    
+    await app.register(shipperAppRoutes);
 }
 
 
